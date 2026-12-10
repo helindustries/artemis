@@ -10,6 +10,13 @@
 
 #include <libavutil/hwcontext_vulkan.h>
 
+#ifdef HAVE_DRM
+extern "C" {
+    #include <libavutil/hwcontext_drm.h>
+}
+#include <libdrm/drm_fourcc.h>
+#endif
+
 #include <vector>
 #include <set>
 
@@ -925,6 +932,20 @@ UnmapExit:
 
 bool PlVkRenderer::testRenderFrame(AVFrame *frame)
 {
+#ifdef HAVE_DRM
+    // The Raspberry Pi's V4L2 decoders hand out DRM frames in Broadcom's SAND layout, which
+    // libplacebo cannot import: pl_map_avframe() crashes on them instead of failing.
+    if (frame->format == AV_PIX_FMT_DRM_PRIME) {
+        auto drmFrame = (const AVDRMFrameDescriptor*)frame->data[0];
+        if (drmFrame != nullptr && drmFrame->nb_objects > 0 &&
+                (drmFrame->objects[0].format_modifier >> 56) == DRM_FORMAT_MOD_VENDOR_BROADCOM) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Vulkan renderer cannot import Broadcom SAND frames");
+            return false;
+        }
+    }
+#endif
+
     // Test if the frame can be mapped to libplacebo
     pl_frame mappedFrame;
     if (!mapAvFrameToPlacebo(frame, &mappedFrame)) {
